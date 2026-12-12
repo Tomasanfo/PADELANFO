@@ -90,15 +90,20 @@ const cancha = id => CLUB_CONFIG.canchas.find(c => c.id === id);
 const ico = n => `<svg class="i"><use href="#i-${n}"/></svg>`;
 let toastT;
 const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2300); };
-const openSheet = h => { $('#box').innerHTML = h; $('#ov').classList.add('open'); };
-const closeSheet = () => $('#ov').classList.remove('open');
-$('#ov').addEventListener('click', e => { if (e.target.id === 'ov') closeSheet(); });
+
+// Bottom sheet: bloquea el scroll del body mientras está abierto y se cierra con Escape o tocando el fondo
+let sheetBusy = false; // true mientras corre un pago o un envío: el sheet no se puede descartar
+const openSheet = h => { $('#box').innerHTML = h; $('#box').scrollTop = 0; $('#ov').classList.add('open'); document.documentElement.classList.add('lock'); };
+const closeSheet = () => { $('#ov').classList.remove('open'); document.documentElement.classList.remove('lock'); };
+const dismissSheet = () => { if (!sheetBusy) closeSheet(); };
+$('#ov').addEventListener('click', e => { if (e.target.id === 'ov') dismissSheet(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#ov').classList.contains('open')) dismissSheet(); });
 
 /* ---------- 4. NAVEGACIÓN (PILL FLOTANTE) ---------- */
 function go(v) {
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
   document.querySelectorAll('.dock button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
-  $('#fab').hidden = !(v === 'barra' && Object.keys(CLUB_STATE.carrito).length);
+  syncCart(); // muestra u oculta el FAB y ajusta el espacio inferior según la vista
   window.scrollTo({ top: 0 });
 }
 $('.dock').onclick = e => { const b = e.target.closest('button'); if (b) go(b.dataset.v); };
@@ -113,11 +118,12 @@ function renderMap() {
   let s = '';
   CLUB_CONFIG.canchas.forEach(c => {
     const [l, t, w, h] = RECT[c.id], m = CLUB_STATE.minsLeft[c.id], col = COL[estado(m)];
-    const txt = m == null ? 'Libre ahora' : m < 10 ? `${m} min · Por liberarse` : `${m} min`;
+    const txt = m == null ? 'Libre ahora' : m < 10 ? `${m} min · Por liberarse` : `${m} min`; // etiqueta completa
+    const corto = m == null ? 'Libre' : `${m} min`;                                            // etiqueta corta (plano angosto)
     const pct = m == null ? 0 : Math.min(1, m / 90) * 100;
-    s += `<button class="ct" data-c="${c.id}" style="left:${l}%;top:${t}%;width:${w}%;height:${h}%" aria-label="${c.nombre}: ${txt}"><span class="chip"><b>${c.nombre}</b><span class="st"><i class="dot ${m == null ? 'pulse' : ''}" style="background:${col}"></i><span style="color:${col}">${txt}</span></span><span class="pb"><i style="width:${pct}%;background:${col}"></i></span></span></button>`;
+    s += `<button class="ct" data-c="${c.id}" style="left:${l}%;top:${t}%;width:${w}%;height:${h}%" aria-label="${c.nombre}: ${txt}"><span class="chip"><b>${c.nombre}</b><span class="st"><i class="dot ${m == null ? 'pulse' : ''}" style="background:${col}"></i><span style="color:${col}"><span class="lg">${txt}</span><span class="sh">${corto}</span></span></span><span class="pb"><i style="width:${pct}%;background:${col}"></i></span></span></button>`;
   });
-  s += `<button class="ct bar" id="zb" style="left:76.7%;top:9%;width:18%;height:84%" aria-label="La Barra, pedir"><span class="chip"><b>La Barra · Pedir</b></span></button>`;
+  s += `<button class="ct bar" id="zb" style="left:76.7%;top:9%;width:18%;height:84%" aria-label="La Barra, pedir"><span class="chip"><b>La Barra<span class="ac"><span class="sep"> · </span>Pedir</span></b></span></button>`;
   $('#map').innerHTML = s;
 }
 $('#map').addEventListener('click', e => {
@@ -140,7 +146,7 @@ function showCourt(id) {
 // El reloj avanza de a 1 minuto cada 60 s reales (nunca segundos)
 function tickMin(n) {
   Object.keys(CLUB_STATE.minsLeft).forEach(k => { const m = CLUB_STATE.minsLeft[k]; if (m != null) CLUB_STATE.minsLeft[k] = m - n <= 0 ? null : m - n; });
-  renderMap(); refreshCourts();
+  renderMap(); renderTimes(); refreshCourts(); // renderTimes: con el paso del reloj se deshabilitan los turnos que ya empezaron
 }
 setInterval(() => tickMin(1), 60000);
 $('#sim').onclick = () => { tickMin(5); toast('Pasaron 5 minutos'); };
@@ -156,17 +162,24 @@ function renderDays() {
   }).join('');
 }
 const renderDurs = () => $('#durs').innerHTML = CLUB_CONFIG.duraciones.map(d => `<button class="${B.dur === d ? 'on' : ''}" data-d="${d}">${d} min</button>`).join('');
+// Un turno es pasado cuando su HORA DE INICIO ya pasó (no su hora de fin)
+const esPasado = min => B.dia === 0 && min <= nowMin();
 function renderTimes() {
+  // Si el horario elegido dejó de ser válido (cambió el día, la duración o avanzó el reloj), se limpia junto con la cancha
+  if (B.hora && esPasado(toMin(B.hora))) { B.hora = null; B.cancha = null; }
   let h = '';
   for (let x = CLUB_CONFIG.horaIni; x <= CLUB_CONFIG.horaFin; x++) {
-    const t = String(x).padStart(2, '0') + ':00', pasado = B.dia === 0 && x * 60 + B.dur <= nowMin();
+    const t = String(x).padStart(2, '0') + ':00', pasado = esPasado(x * 60);
     h += `<button class="time ${B.hora === t ? 'on' : ''}" data-t="${t}" ${pasado ? 'disabled' : ''}>${t}</button>`;
   }
   $('#times').innerHTML = h;
 }
+let reqId = 0; // id incremental: descarta respuestas viejas de getAvailability()
 async function refreshCourts() {
+  const id = ++reqId;
   if (!B.hora) { $('#courts').innerHTML = '<p class="sub">Elegí un horario para ver las canchas.</p>'; return upd(); }
   const disp = await mockApi.getAvailability(dayKey(fechaSel()), B.hora, B.dur);
+  if (id !== reqId) return; // llegó otra consulta más nueva mientras esperábamos
   if (B.cancha && !disp.find(d => d.id === B.cancha && d.libre)) B.cancha = null;
   if (B.pref && disp.find(d => d.id === B.pref && d.libre)) B.cancha = B.pref;
   B.pref = null;
@@ -183,43 +196,64 @@ function total() {
 function upd() {
   const t = total();
   $('#total').textContent = fmt(t); $('#each').textContent = fmt(Math.ceil(t / 4)); $('#palN').textContent = B.pal;
-  $('#pay').disabled = !(B.cancha && B.hora && $('#nombre').value.trim().length > 2);
+  // Qué falta para poder pagar
+  const falta = [];
+  if (!B.hora) falta.push('horario');
+  if (!B.cancha) falta.push('cancha');
+  if ($('#nombre').value.trim().length <= 2) falta.push('nombre');
+  $('#pay').disabled = falta.length > 0;
+  const ayuda = falta.length ? 'Falta completar: ' + (falta.length > 1 ? falta.slice(0, -1).join(', ') + ' y ' + falta[falta.length - 1] : falta[0]) + '.' : '';
+  if ($('#payHint').textContent !== ayuda) $('#payHint').textContent = ayuda;
 }
-$('#days').onclick = e => { const b = e.target.closest('.day'); if (!b) return; B.dia = +b.dataset.i; B.hora = null; renderDays(); renderTimes(); refreshCourts(); };
-$('#durs').onclick = e => { const b = e.target.closest('button'); if (!b) return; B.dur = +b.dataset.d; renderDurs(); renderTimes(); refreshCourts(); };
+$('#days').onclick = e => { const b = e.target.closest('.day'); if (!b) return; B.dia = +b.dataset.i; B.hora = null; B.cancha = null; renderDays(); renderTimes(); refreshCourts(); };
+$('#durs').onclick = e => { const b = e.target.closest('button'); if (!b) return; B.dur = +b.dataset.d; renderDurs(); renderTimes(); refreshCourts(); }; // renderTimes limpia hora y cancha si quedaron inválidas
 $('#times').onclick = e => { const b = e.target.closest('.time'); if (!b) return; B.hora = b.dataset.t; renderTimes(); refreshCourts(); };
 $('#courts').onclick = e => { const b = e.target.closest('.cc.ok'); if (!b) return; B.cancha = +b.dataset.id; refreshCourts(); };
 $('#nombre').oninput = upd;
 $('#pMas').onclick = () => { B.pal = Math.min(4, B.pal + 1); upd(); };
 $('#pMenos').onclick = () => { B.pal = Math.max(0, B.pal - 1); upd(); };
 $('#pel').onclick = e => { B.pel = !B.pel; e.currentTarget.setAttribute('aria-checked', B.pel); upd(); };
+// Vuelve el formulario de reserva a cero después de pagar (el nombre se conserva)
+function resetReserva() {
+  B.hora = null; B.cancha = null; B.pref = null; B.pal = 0; B.pel = false;
+  $('#pel').setAttribute('aria-checked', 'false');
+  renderTimes(); refreshCourts(); // refreshCourts también actualiza totales, contador de paletas y ayuda del botón
+}
 
 /* ---------- 7. FLUJO MERCADO PAGO ---------- */
 const mpHead = '<div class="mph"><svg viewBox="0 0 40 24"><use href="#mp"/></svg>Mercado Pago</div>';
 $('#pay').onclick = () => {
+  if ($('#pay').disabled) return;
   const c = cancha(B.cancha), t = total(), concepto = `${CLUB_CONFIG.nombre} · ${c.nombre} · ${B.hora} hs`;
   openSheet(`${mpHead}<small class="sub">Vas a pagar</small><div class="big">${fmt(t)}</div>
     <div class="row2"><span>Concepto</span><b style="text-align:right">${concepto}</b></div>
-    <label class="opt"><input type="radio" name="m" checked>${ico('card')}<span>Tarjeta Visa terminada en 4242</span></label>
-    <label class="opt"><input type="radio" name="m">${ico('wallet')}<span>Dinero en cuenta</span></label>
+    <div class="mp-flow">
+      <label class="opt"><input type="radio" name="m" checked>${ico('card')}<span>Tarjeta Visa terminada en 4242</span></label>
+      <label class="opt"><input type="radio" name="m">${ico('wallet')}<span>Dinero en cuenta</span></label>
+    </div>
     <button class="btn mp" id="conf" style="margin-top:16px">Confirmar pago</button>
     <button class="btn alt" id="cl">Cancelar</button>`);
   $('#cl').onclick = closeSheet;
   $('#conf').onclick = async () => {
-    $('#box').innerHTML = `${mpHead}<div class="proc"><div class="spin"></div><p>Procesando pago con Mercado Pago...</p></div>`;
-    const pago = await mockApi.processMercadoPagoPayment({ monto: t, concepto });
-    $('#box').innerHTML = `${mpHead}<div class="proc"><div class="okc"><svg viewBox="0 0 24 24"><use href="#i-check"/></svg></div><p>Pago aprobado</p></div>`;
-    const f = fechaSel();
-    const r = await mockApi.createBooking({ canchaId: c.id, fecha: dayKey(f), hora: B.hora, dur: B.dur, nombre: $('#nombre').value.trim(), total: t, porJugador: Math.ceil(t / 4), diaTxt: `${DIAS[f.getDay()]} ${f.getDate()}`, pagoId: pago.paymentId });
-    await wait(900);
-    showTicket(r); renderMap();
-    B.hora = null; B.cancha = null; renderTimes(); refreshCourts();
+    sheetBusy = true; // mientras se procesa el pago no se puede cerrar el sheet
+    try {
+      $('#box').innerHTML = `${mpHead}<div class="proc"><div class="spin"></div><p>Procesando pago con Mercado Pago...</p></div>`;
+      const pago = await mockApi.processMercadoPagoPayment({ monto: t, concepto });
+      $('#box').innerHTML = `${mpHead}<div class="proc"><div class="okc"><svg viewBox="0 0 24 24"><use href="#i-check"/></svg></div><p>Pago aprobado</p></div>`;
+      const f = fechaSel();
+      const r = await mockApi.createBooking({ canchaId: c.id, fecha: dayKey(f), hora: B.hora, dur: B.dur, nombre: $('#nombre').value.trim(), total: t, porJugador: Math.ceil(t / 4), diaTxt: `${DIAS[f.getDay()]} ${f.getDate()}`, pagoId: pago.paymentId });
+      await wait(900);
+      showTicket(r); renderMap();
+      resetReserva();
+    } catch (err) {
+      closeSheet(); toast('No se pudo completar el pago. Probá de nuevo');
+    } finally { sheetBusy = false; }
   };
 };
 function showTicket(r) {
   const c = cancha(r.canchaId);
   const msg = `Turno confirmado en ${CLUB_CONFIG.nombre}\n${c.nombre} - ${r.diaTxt} - ${r.hora} hs (${r.dur} min)\nCódigo de reserva: #${r.codigo}\nCada jugador pone ${fmt(r.porJugador)} (total ${fmt(r.total)})`;
-  $('#box').innerHTML = `<div class="ok-h"><div class="okc"><svg viewBox="0 0 24 24"><use href="#i-check"/></svg></div><div><b>¡Listo! Tu reserva ya les aparece a PADELANFO</b><small>Pago acreditado vía Mercado Pago · Comprobante #${r.codigo}</small></div></div>
+  $('#box').innerHTML = `<div class="ok-h"><div class="okc"><svg viewBox="0 0 24 24"><use href="#i-check"/></svg></div><div><b>¡Listo! Tu reserva ya les aparece a ${CLUB_CONFIG.nombre}</b><small>Pago acreditado vía Mercado Pago · Comprobante #${r.codigo}</small></div></div>
     <div class="row2"><span>Cancha</span><b>${c.nombre}</b></div>
     <div class="row2"><span>Jugador</span><b>${r.nombre}</b></div>
     <div class="row2"><span>Día y hora</span><b>${r.diaTxt} · ${r.hora} hs</b></div>
@@ -248,44 +282,89 @@ function renderMenu() {
 const cartCount = () => Object.values(CLUB_STATE.carrito).reduce((a, n) => a + n, 0);
 const cartTotal = () => Object.keys(CLUB_STATE.carrito).reduce((a, k) => a + CLUB_CONFIG.barra[k][3] * CLUB_STATE.carrito[k], 0);
 function syncCart() {
-  $('#cartN').textContent = cartCount();
-  $('#fab').hidden = !(cartCount() && $('#v-barra').classList.contains('on'));
-  $('#badge').hidden = !(cartCount() || CLUB_STATE.pedidoActivo);
-  $('#badge').textContent = cartCount() || 1;
+  const n = cartCount(), verFab = n > 0 && $('#v-barra').classList.contains('on');
+  $('#cartN').textContent = n;
+  $('#fabT').textContent = `Ver pedido · ${fmt(cartTotal())}`;
+  $('#fab').hidden = !verFab;
+  document.body.classList.toggle('cart-on', verFab); // reserva espacio inferior para que el FAB no tape las cards
+  $('#badge').hidden = !(n || CLUB_STATE.pedidoActivo);
+  $('#badge').textContent = n || 1;
+}
+// Suma o resta unidades de un ítem (lo usan el menú y el carrito) y refresca menú, FAB y badge
+function setQty(i, d) {
+  const n = Math.max(0, (CLUB_STATE.carrito[i] || 0) + d);
+  if (n) CLUB_STATE.carrito[i] = n; else delete CLUB_STATE.carrito[i];
+  renderMenu(); syncCart();
 }
 $('#tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; CLUB_STATE.catActiva = b.dataset.c; renderTabs(); renderMenu(); };
 $('#menu').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
-  const i = +b.dataset.i, n = Math.max(0, (CLUB_STATE.carrito[i] || 0) + +b.dataset.d);
-  if (n) CLUB_STATE.carrito[i] = n; else delete CLUB_STATE.carrito[i];
-  if (+b.dataset.d > 0) toast(`${CLUB_CONFIG.barra[i][1]} agregado`);
-  renderMenu(); syncCart();
+  const i = +b.dataset.i, d = +b.dataset.d;
+  setQty(i, d);
+  if (d > 0) toast(`${CLUB_CONFIG.barra[i][1]} agregado`);
 };
 $('#fab').onclick = openCart;
 function openCart() {
-  const ks = Object.keys(CLUB_STATE.carrito);
-  openSheet(`<h2>Tu pedido</h2>${ks.map(k => `<div class="crow"><span>${CLUB_STATE.carrito[k]} × ${CLUB_CONFIG.barra[k][1]}</span><b>${fmt(CLUB_CONFIG.barra[k][3] * CLUB_STATE.carrito[k])}</b></div>`).join('')}
+  if (!cartCount()) return;
+  const fila = k => {
+    const it = CLUB_CONFIG.barra[k], n = CLUB_STATE.carrito[k];
+    return `<div class="crow ed"><span class="cn">${it[1]}</span><span class="q"><button data-i="${k}" data-d="-1" aria-label="Quitar uno de ${it[1]}">-</button><b>${n}</b><button data-i="${k}" data-d="1" aria-label="Agregar uno de ${it[1]}">+</button></span><b class="cp">${fmt(it[3] * n)}</b></div>`;
+  };
+  openSheet(`<h2>Tu pedido</h2><div id="cartList"></div>
     <h3>Entrega</h3>
-    <label class="opt"><input type="radio" name="dest" value="cancha" checked><span>Llevar a</span><select id="sC" class="field" style="margin:0">${CLUB_CONFIG.canchas.map(c => `<option>${c.nombre}</option>`).join('')}</select></label>
-    <label class="opt"><input type="radio" name="dest" value="deck"><span>Mesa del Deck</span><select id="sM" class="field" style="margin:0">${Array.from({ length: CLUB_CONFIG.mesas }, (_, i) => `<option>Mesa ${i + 1}</option>`).join('')}</select></label>
-    <label class="opt"><input type="radio" name="dest" value="barra"><span>Retirar en barra</span></label>
+    <label class="opt"><input type="radio" name="dest" value="barra" checked><span>Retirar en barra</span></label>
+    <label class="opt"><input type="radio" name="dest" value="cancha"><span class="dl">Llevar a</span><select id="sC" class="field">${CLUB_CONFIG.canchas.map(c => `<option>${c.nombre}</option>`).join('')}</select></label>
+    <label class="opt"><input type="radio" name="dest" value="deck"><span class="dl">Mesa del Deck</span><select id="sM" class="field">${Array.from({ length: CLUB_CONFIG.mesas }, (_, i) => `<option>Mesa ${i + 1}</option>`).join('')}</select></label>
     <input id="on" class="field" placeholder="Tu nombre (opcional)" style="margin-top:10px">
-    <div class="row2"><span>Total</span><b>${fmt(cartTotal())}</b></div>
+    <div class="row2"><span>Total</span><b id="cartTot"></b></div>
     <button class="btn" id="ord" style="margin-top:14px">Confirmar pedido</button><button class="btn alt" id="cl">Seguir pidiendo</button>`);
+  let enviando = false;
+  // Lista editable: re-renderiza filas y total sin tocar el resto del formulario (entrega, nombre)
+  const paint = () => {
+    $('#cartList').innerHTML = Object.keys(CLUB_STATE.carrito).map(fila).join('');
+    $('#cartTot').textContent = fmt(cartTotal());
+  };
+  $('#cartList').onclick = e => {
+    const b = e.target.closest('button'); if (!b || enviando) return;
+    setQty(+b.dataset.i, +b.dataset.d); // actualiza también el menú, el FAB y el badge en vivo
+    if (!cartCount()) { closeSheet(); toast('Pedido vacío'); return; }
+    paint();
+  };
+  // Al tocar o cambiar un <select> se marca su opción de entrega
+  ['sC', 'sM'].forEach(id => {
+    const sel = $('#' + id), radio = sel.closest('.opt').querySelector('input[type=radio]');
+    ['pointerdown', 'focus', 'change'].forEach(ev => sel.addEventListener(ev, () => { radio.checked = true; }));
+  });
+  paint();
   $('#cl').onclick = closeSheet;
   $('#ord').onclick = async () => {
-    const dest = document.querySelector('input[name=dest]:checked').value;
-    const lugar = dest === 'cancha' ? $('#sC').value : dest === 'deck' ? $('#sM').value + ' del Deck' : 'la barra';
-    const items = ks.map(k => `${CLUB_STATE.carrito[k]} × ${CLUB_CONFIG.barra[k][1]}`);
-    const p = await mockApi.createBarOrder({ items, lugar, dest, nombre: $('#on').value.trim() });
-    CLUB_STATE.carrito = {}; CLUB_STATE.pedidoActivo = true; closeSheet(); renderMenu(); syncCart(); trackOrder(p); toast('Pedido enviado a la barra');
+    if (enviando) return;
+    enviando = true; sheetBusy = true;
+    const btn = $('#ord'); btn.disabled = true; btn.classList.add('busy'); btn.innerHTML = '<span class="spin"></span>Enviando pedido...';
+    $('#cl').disabled = true;
+    try {
+      const ks = Object.keys(CLUB_STATE.carrito);
+      const dest = document.querySelector('input[name=dest]:checked').value;
+      const lugar = dest === 'cancha' ? $('#sC').value : dest === 'deck' ? $('#sM').value + ' del Deck' : 'la barra';
+      const items = ks.map(k => `${CLUB_STATE.carrito[k]} × ${CLUB_CONFIG.barra[k][1]}`);
+      const p = await mockApi.createBarOrder({ items, lugar, dest, nombre: $('#on').value.trim() });
+      CLUB_STATE.carrito = {}; CLUB_STATE.pedidoActivo = true;
+      sheetBusy = false; closeSheet(); renderMenu(); syncCart(); trackOrder(p);
+      window.scrollTo({ top: 0, behavior: 'smooth' }); // el seguimiento está arriba de las tabs
+      toast('Pedido enviado a la barra');
+    } catch (err) {
+      btn.disabled = false; btn.classList.remove('busy'); btn.textContent = 'Confirmar pedido'; $('#cl').disabled = false;
+      toast('No se pudo enviar el pedido. Probá de nuevo');
+    } finally { enviando = false; sheetBusy = false; }
   };
 }
 let trackT;
+// Cerrar el seguimiento (solo aparece el botón cuando el pedido llegó al estado final)
+$('#track').addEventListener('click', e => { if (e.target.closest('.trk-x')) $('#track').hidden = true; });
 function trackOrder(p) {
   const L = ['Pedido recibido', 'Preparando', p.dest === 'barra' ? 'Listo para retirar' : 'En camino'];
   let paso = 0; const box = $('#track'); box.hidden = false;
-  const draw = () => box.innerHTML = `<b>Pedido #${p.id}${p.nombre ? ' · ' + p.nombre : ''}</b><p class="sub" style="margin:4px 0 0">${p.items.join(' · ')} para ${p.lugar}</p>
+  const draw = () => box.innerHTML = `<div class="trk-h"><b>Pedido #${p.id}${p.nombre ? ' · ' + p.nombre : ''}</b>${paso === 2 ? `<button class="trk-x" aria-label="Ocultar seguimiento">${ico('x')}</button>` : ''}</div><p class="sub" style="margin:4px 0 0">${p.items.join(' · ')} para ${p.lugar}</p>
     <div class="bar"><i style="width:${(paso + 1) * 33.4}%"></i></div><div class="steps">${L.map((l, i) => `<span class="${i <= paso ? 'on' : ''}">${l}</span>`).join('')}</div>`;
   draw(); clearInterval(trackT);
   trackT = setInterval(() => { if (paso < 2) { paso++; draw(); toast(L[paso]); } else { clearInterval(trackT); CLUB_STATE.pedidoActivo = false; syncCart(); } }, 5000);
@@ -358,7 +437,7 @@ $('#wx').onclick = () => {
 };
 
 /* ---------- 9. INICIO ---------- */
-renderMap(); renderDays(); renderDurs(); renderTimes(); renderTabs(); renderMenu(); syncCart(); cargarClima(); setInterval(cargarClima, 15 * 60 * 1000); // actualiza cada 15 min
+renderMap(); renderDays(); renderDurs(); renderTimes(); renderTabs(); renderMenu(); syncCart(); upd(); cargarClima(); setInterval(cargarClima, 15 * 60 * 1000); // actualiza cada 15 min
 
 /* ---------- 10. SIN ZOOM EN MÓVILES ---------- */
 // iOS Safari ignora user-scalable=no: se bloquean además los gestos de pellizco

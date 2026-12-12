@@ -2,7 +2,7 @@
 <html lang="es-AR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>PADELANFO</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -80,20 +80,21 @@
       <div class="line"><span>Paletas ($3.000 c/u)</span><span class="q"><button id="pMenos" aria-label="Menos">-</button><b id="palN">0</b><button id="pMas" aria-label="Más">+</button></span></div>
       <div class="line"><span>Tubo de pelotas ($6.000)</span><button class="tog" id="pel" role="switch" aria-checked="false"><i></i></button></div>
       <div class="sum"><div><small>Total</small><b id="total">$0</b></div><div class="each"><small>Cada jugador (÷ 4)</small><b id="each">$0</b></div></div>
-      <button class="btn mp" id="pay" disabled><svg class="mpl" viewBox="0 0 40 24"><use href="#mp"/></svg><span class="sepv"></span>Pagar con Mercado Pago</button>
+      <button class="btn mp" id="pay" disabled aria-describedby="payHint"><svg class="mpl" viewBox="0 0 40 24"><use href="#mp"/></svg><span class="sepv"></span>Pagar con Mercado Pago</button>
+      <p class="hint" id="payHint" aria-live="polite"></p>
     </div>
   </section>
 
   <!-- VISTA 3: LA BARRA -->
   <section class="view" id="v-barra">
     <h1>La Barra</h1><p class="sub">Cafetería y deck. Pedí desde la cancha.</p>
+    <div class="card pad" id="track" hidden aria-live="polite"></div>
     <div class="chips" id="tabs"></div>
     <div class="menu" id="menu"></div>
-    <div class="card pad" id="track" hidden></div>
   </section>
 </main>
 
-<button class="fab" id="fab" hidden><svg class="i"><use href="#i-bag"/></svg>Ver pedido <b id="cartN">0</b></button>
+<button class="fab" id="fab" hidden><svg class="i"><use href="#i-bag"/></svg><span id="fabT">Ver pedido</span><b id="cartN">0</b></button>
 
 <nav class="dock" aria-label="Navegación">
   <button class="on" data-v="live"><svg class="i"><use href="#i-live"/></svg><span>En Vivo</span></button>
@@ -102,7 +103,7 @@
 </nav>
 
 <div class="ov" id="ov"><div class="box" id="box"></div></div>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="./app.js" defer></script>
 </body>
 </html>
